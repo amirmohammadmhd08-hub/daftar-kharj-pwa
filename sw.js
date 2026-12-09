@@ -1,4 +1,4 @@
-const CACHE = 'daftar-v7';
+const CACHE = 'daftar-v8';
 const FILES = ['./', 'index.html', 'style.css', 'logic.js', 'app.js', 'manifest.webmanifest',
   'fonts/Vazirmatn-Regular.ttf', 'fonts/Vazirmatn-Bold.ttf', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });

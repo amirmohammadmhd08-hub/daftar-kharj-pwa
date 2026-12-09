@@ -87,10 +87,10 @@ function showIntro() {
   const box = el('div', { id: 'intro' });
   const draw = () => {
     const [em, h, t] = pages[i];
-    box.replaceChildren(el('div', { class: 'em', text: em }), el('h2', { text: h }), el('p', { text: t }),
+    box.replaceChildren(...[el('div', { class: 'em', text: em }), el('h2', { text: h }), el('p', { text: t }),
       el('div', { class: 'dots' }, ...pages.map((_, k) => el('i', { class: k === i ? 'on' : '' }))),
       el('button', { text: i === pages.length - 1 ? 'شروع' : 'بعدی', onclick: () => { if (i < pages.length - 1) { i++; draw(); } else end(); } }),
-      i < pages.length - 1 ? el('button', { class: 'skip', text: 'رد کردن', onclick: end }) : null);
+      i < pages.length - 1 ? el('button', { class: 'skip', text: 'رد کردن', onclick: end }) : null].filter(Boolean));
   };
   const end = () => { try { localStorage.setItem('intro', '1'); } catch (e) {} box.remove(); };
   draw(); document.body.append(box);
@@ -108,7 +108,7 @@ function viewEntry(main) {
   const date = el('input', { value: faDigits(`${j.y}/${pad(j.m)}/${pad(j.d)}`), inputMode: 'numeric' });
   const dueAlert = soonCard(); if (dueAlert) main.append(dueAlert);
   const lw = limitCard(); if (lw) main.append(lw);
-  const time = el('input', { type: 'time', value: nowTime() });
+  const time = el('input', { value: faDigits(nowTime()), inputMode: 'numeric', placeholder: '۲۴:۰۰', maxLength: 5 });
   const acc = db.accounts.length ? el('select', {}, ...db.accounts.map(a => el('option', { value: a.id, text: 'از حساب: ' + a.name, selected: a.id === defAcc() }))) : null;
   const chips = el('div', { class: 'chips' });
   const drawChips = () => {
@@ -128,10 +128,13 @@ function viewEntry(main) {
     const value = thousandsToToman(amount.value);
     if (value <= 0) { toast('مبلغ را بنویس'); amount.focus(); return; }
     const iso = parseJalaliInput(date.value);
+    const tp = latinDigits(time.value).trim().replace(/[٫.]/g, ':').match(/^(\d{1,2}):(\d{2})$/);
+    if (!tp || +tp[1] > 23 || +tp[2] > 59) { toast('ساعت را ۲۴ ساعته بنویس، مثل ۱۴:۳۰'); return; }
+    const tm = pad(+tp[1]) + ':' + pad(+tp[2]);
     if (!iso) { toast('تاریخ درست نیست؛ مثل ۱۴۰۵/۰۹/۱۷'); return; }
     if (value >= 10000000 && !confirm(`${money(value)} تومان ثبت شود؟`)) return;
     db.entries.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), amount: value,
-      title: title.value.trim() || form.cat, cat: form.cat, income: form.income, date: iso, time: time.value || nowTime(), account: acc ? acc.value : '' });
+      title: title.value.trim() || form.cat, cat: form.cat, income: form.income, date: iso, time: tm, account: acc ? acc.value : '' });
     const key = monthKey(iso), before = monthEntries(db.entries.slice(0, -1), key), after = monthEntries(db.entries, key);
     const alerts = budgetAlerts(before, after, db.budget, db.catBudgets);
     try { navigator.vibrate && navigator.vibrate(alerts.length ? [30, 40, 30] : 15); } catch (e) {}
