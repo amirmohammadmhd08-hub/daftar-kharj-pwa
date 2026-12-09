@@ -118,4 +118,23 @@ function importBackup(db, text) {
   }
   return added;
 }
-if (typeof module !== 'undefined') module.exports = { thousandsToToman, toJalali, jalaliToIso, guessCategory, money, monthKey, shiftMonth, exportBackup, importBackup, jalaliText };
+// ---------- قسط، طلب، بدهی و چک ----------
+const jalaliKey = j => `${j.y}/${j.m}`;
+function paidThrough(inst, j) {
+  const p = String(inst.paid || '').split('/').map(Number);
+  return p.length === 2 && p[0] * 12 + p[1] >= j.y * 12 + j.m;
+}
+const instFinished = i => i.total > 0 && i.done >= i.total;
+function settleDue(due, paid, partId) {
+  if (paid >= due.amount) return [{ ...due, done: true }];
+  return [{ ...due, amount: due.amount - paid }, { ...due, id: partId, amount: paid, done: true }];
+}
+const dueLabel = d => d.cheque ? (d.owe ? 'چک من به ' : 'چک دریافتی از ') + d.name : (d.owe ? 'بدهی به ' : 'طلب از ') + d.name;
+const openDues = list => list.filter(d => !d.done).sort((a, b) => (a.date || '9999').localeCompare(b.date || '9999'));
+function parseJalaliInput(text) {
+  const p = latinDigits(text).trim().split(/[\/\-.]/).map(Number);
+  if (p.length !== 3 || p.some(isNaN)) return null;
+  return jalaliToIso(p[0] < 100 ? 1400 + p[0] : p[0], p[1], p[2]);
+}
+const addDaysIso = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return isoOf(new Date(y, m - 1, d + n)); };
+if (typeof module !== 'undefined') module.exports = { paidThrough, settleDue, openDues, parseJalaliInput, addDaysIso, jalaliKey, thousandsToToman, toJalali, jalaliToIso, guessCategory, money, monthKey, shiftMonth, exportBackup, importBackup, jalaliText };

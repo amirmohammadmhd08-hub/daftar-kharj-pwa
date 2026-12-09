@@ -9,8 +9,8 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 function load() {
-  try { return Object.assign({ entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [] }, JSON.parse(localStorage.getItem('daftar') || '{}')); }
-  catch (e) { return { entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [] }; }
+  try { return Object.assign({ entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [] }, JSON.parse(localStorage.getItem('daftar') || '{}')); }
+  catch (e) { return { entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [] }; }
 }
 let db = load();
 const save = () => { try { localStorage.setItem('daftar', JSON.stringify(db)); } catch (e) { toast('ذخیره نشد؛ حافظه‌ی مرورگر پر یا بسته است'); } };
@@ -25,7 +25,7 @@ let tab = 'entry', month = monthKey(todayIso()), form = { income: false, cat: nu
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   const main = $('#main'); main.replaceChildren();
-  ({ entry: viewEntry, list: viewList, report: viewReport, settings: viewSettings })[tab](main);
+  ({ entry: viewEntry, list: viewList, plans: viewPlans, report: viewReport, settings: viewSettings })[tab](main);
 }
 document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => { tab = b.dataset.tab; render(); scrollTo(0, 0); }));
 
@@ -61,6 +61,7 @@ function viewEntry(main) {
   const title = el('input', { placeholder: 'عنوان، مثلاً نان و پنیر', autocomplete: 'off' });
   const j = jalaliOf(todayIso());
   const date = el('input', { value: faDigits(`${j.y}/${pad(j.m)}/${pad(j.d)}`), inputMode: 'numeric' });
+  const dueAlert = soonCard(); if (dueAlert) main.append(dueAlert);
   const time = el('input', { type: 'time', value: nowTime() });
   const chips = el('div', { class: 'chips' });
   const drawChips = () => {
@@ -79,8 +80,7 @@ function viewEntry(main) {
   const add = () => {
     const value = thousandsToToman(amount.value);
     if (value <= 0) { toast('مبلغ را بنویس'); amount.focus(); return; }
-    const p = latinDigits(date.value).split(/[\/\-.]/).map(Number);
-    const iso = p.length === 3 ? jalaliToIso(p[0] < 100 ? 1400 + p[0] : p[0], p[1], p[2]) : null;
+    const iso = parseJalaliInput(date.value);
     if (!iso) { toast('تاریخ درست نیست؛ مثل ۱۴۰۵/۰۹/۱۷'); return; }
     if (value >= 10000000 && !confirm(`${money(value)} تومان ثبت شود؟`)) return;
     db.entries.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), amount: value,
@@ -126,6 +126,137 @@ function viewList(main) {
   };
   q.addEventListener('input', draw); draw();
   main.append(q, box);
+}
+
+
+const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const fmtDue = iso => iso ? jalaliText(iso) : 'بدون تاریخ';
+
+function soonCard() {
+  const t = todayIso(), tm = addDaysIso(t, 1);
+  const soon = openDues(db.dues).filter(d => d.date && d.date <= tm);
+  const jt = jalaliOf(t);
+  const insts = db.installments.filter(i => !instFinished(i) && !paidThrough(i, jt) && i.day <= jt.d + 1 && i.day >= jt.d);
+  if (!soon.length && !insts.length) return null;
+  const c = el('div', { class: 'card', style: 'border:2px solid var(--warn)' }, el('div', { class: 'b warn', text: '🔔 سررسید نزدیک' }));
+  for (const d of soon) c.append(el('div', { class: 'row', style: 'margin-top:6px' }, el('span', { text: dueLabel(d) }),
+    el('span', { class: 'mut', text: (d.date < t ? 'گذشته · ' : d.date === t ? 'امروز · ' : 'فردا · ') + money(d.amount) })));
+  for (const i of insts) c.append(el('div', { class: 'row', style: 'margin-top:6px' }, el('span', { text: 'قسط ' + i.name }),
+    el('span', { class: 'mut', text: `روز ${faDigits(i.day)} · ${money(i.amount)}` })));
+  return c;
+}
+
+function field(label, node) { return el('div', {}, el('div', { class: 'mut', text: label }), node); }
+
+function viewPlans(main) {
+  $('#title').textContent = 'برنامه';
+  const jt = jalaliOf(todayIso());
+  const alert = soonCard(); if (alert) main.append(alert);
+
+  // اقساط
+  const ic = el('div', { class: 'card' }, el('div', { class: 'row' }, el('b', { text: 'اقساط ماهانه' }),
+    el('button', { class: 'ghost', text: '＋ قسط', onclick: () => instForm() })));
+  const insts = db.installments.filter(i => !instFinished(i)).sort((a, b) => a.day - b.day);
+  if (!insts.length) ic.append(el('div', { class: 'mut', style: 'margin-top:8px', text: 'قسطی ثبت نشده' }));
+  for (const i of insts) {
+    const paid = paidThrough(i, jt);
+    ic.append(el('div', { class: 'item' },
+      el('div', {}, el('div', { class: 'b', text: i.name }),
+        el('div', { class: 'mut', text: `${money(i.amount)} · روز ${faDigits(i.day)} هر ماه` + (i.total ? ` · ${faDigits(i.done)} از ${faDigits(i.total)}` : '') })),
+      el('div', { style: 'display:flex;gap:6px;align-items:center' },
+        paid ? el('span', { class: 'inc b', text: 'پرداخت شد ✓' }) : el('button', { text: 'پرداخت شد', onclick: () => payInst(i) }),
+        el('button', { class: 'ghost', text: '✎', onclick: () => instForm(i) }))));
+  }
+  main.append(ic);
+
+  // طلب و بدهی و چک
+  const dc = el('div', { class: 'card' }, el('div', { class: 'row' }, el('b', { text: 'طلب، بدهی و چک' }),
+    el('button', { class: 'ghost', text: '＋ مورد', onclick: () => dueForm() })));
+  const open = openDues(db.dues);
+  const owe = open.filter(d => d.owe).reduce((s, d) => s + d.amount, 0), recv = open.filter(d => !d.owe).reduce((s, d) => s + d.amount, 0);
+  if (open.length) dc.append(el('div', { class: 'mut', style: 'margin-top:6px', text: `بدهکارم: ${money(owe)} · طلب دارم: ${money(recv)}` }));
+  else dc.append(el('div', { class: 'mut', style: 'margin-top:8px', text: 'موردی ثبت نشده' }));
+  const today = todayIso();
+  for (const d of open) dc.append(el('div', { class: 'item' },
+    el('div', {}, el('div', { class: 'b', text: dueLabel(d) }),
+      el('div', { class: d.date && d.date < today ? 'out' : 'mut', text: fmtDue(d.date) + (d.date && d.date < today ? ' · گذشته' : '') + (d.note ? ' · ' + d.note : '') })),
+    el('div', { style: 'text-align:left' }, el('div', { class: (d.owe ? 'out' : 'inc') + ' b', text: money(d.amount) }),
+      el('div', { style: 'display:flex;gap:6px;margin-top:6px' },
+        el('button', { text: d.cheque ? 'پاس شد' : 'تسویه', onclick: () => settleForm(d) }),
+        el('button', { class: 'ghost', text: '✎', onclick: () => dueForm(d) })))));
+  main.append(dc);
+}
+
+function modal(title, body, onSave, onDelete) {
+  const back = el('div', { style: 'position:fixed;inset:0;background:#0007;z-index:10;display:flex;align-items:flex-end;justify-content:center' });
+  const close = () => back.remove();
+  const box = el('div', { class: 'card', style: 'width:100%;max-width:560px;border-radius:22px 22px 0 0;margin:0;max-height:90vh;overflow:auto' },
+    el('b', { text: title }), ...body,
+    el('div', { class: 'row', style: 'margin-top:10px' },
+      el('button', { text: 'ذخیره', onclick: () => { if (onSave() !== false) { close(); save(); render(); } } }),
+      onDelete ? el('button', { class: 'danger', text: 'حذف', onclick: () => { if (confirm('حذف شود؟')) { onDelete(); close(); save(); render(); } } }) : null,
+      el('button', { class: 'ghost', text: 'انصراف', onclick: close })));
+  back.addEventListener('click', e => { if (e.target === back) close(); });
+  back.append(box); document.body.append(back);
+}
+
+function instForm(old) {
+  const name = el('input', { placeholder: 'نام، مثلاً قسط وام', value: old ? old.name : '' });
+  const amount = el('input', { placeholder: 'مبلغ (هزار تومان)', inputMode: 'decimal', value: old ? faDigits(old.amount / 1000) : '' });
+  const day = el('input', { placeholder: 'روز ماه (۱ تا ۳۱)', inputMode: 'numeric', value: old ? faDigits(old.day) : '' });
+  const total = el('input', { placeholder: 'تعداد کل اقساط (خالی = بدون پایان)', inputMode: 'numeric', value: old && old.total ? faDigits(old.total) : '' });
+  const cat = el('select', {}, ...cats(false).map(c => el('option', { value: c, text: c, selected: old ? old.cat === c : c === 'سایر' })));
+  modal(old ? 'ویرایش قسط' : 'قسط جدید', [name, amount, day, total, cat], () => {
+    const a = thousandsToToman(amount.value), d = parseInt(latinDigits(day.value), 10), t = parseInt(latinDigits(total.value), 10) || 0;
+    if (!name.value.trim() || a <= 0 || !(d >= 1 && d <= 31)) { toast('نام، مبلغ و روز ماه (۱ تا ۳۱) را درست بنویس'); return false; }
+    const item = { id: old ? old.id : newId(), name: name.value.trim(), amount: a, day: d, cat: cat.value, paid: old ? old.paid : '', total: t, done: old ? old.done : 0 };
+    db.installments = db.installments.filter(x => x.id !== item.id).concat(item);
+  }, old ? () => { db.installments = db.installments.filter(x => x.id !== old.id); } : null);
+}
+
+function payInst(i) {
+  const jt = jalaliOf(todayIso());
+  db.entries.push({ id: newId(), amount: i.amount, title: i.name, cat: i.cat, income: false, date: todayIso(), time: nowTime(), account: '' });
+  Object.assign(i, { paid: jalaliKey(jt), done: i.done + 1 });
+  save(); toast('به خرج‌ها اضافه شد'); render();
+}
+
+function dueForm(old) {
+  let owe = old ? old.owe : false, cheque = old ? old.cheque : false;
+  const name = el('input', { placeholder: 'طرف حساب', value: old ? old.name : '' });
+  const amount = el('input', { placeholder: 'مبلغ (هزار تومان)', inputMode: 'decimal', value: old ? faDigits(old.amount / 1000) : '' });
+  const date = el('input', { placeholder: 'سررسید شمسی، مثل ۱۴۰۵/۰۹/۲۰ (اختیاری)', inputMode: 'numeric', value: old && old.date ? faDigits(jalaliText2(old.date)) : '' });
+  const note = el('input', { placeholder: 'یادداشت (اختیاری)', value: old ? old.note : '' });
+  const seg1 = el('div', { class: 'seg' }), seg2 = el('div', { class: 'seg' });
+  const draw = () => {
+    seg1.replaceChildren(el('button', { class: owe ? '' : 'on', text: 'طلب دارم', onclick: () => { owe = false; draw(); } }), el('button', { class: owe ? 'on' : '', text: 'بدهکارم', onclick: () => { owe = true; draw(); } }));
+    seg2.replaceChildren(el('button', { class: cheque ? '' : 'on', text: 'عادی', onclick: () => { cheque = false; draw(); } }), el('button', { class: cheque ? 'on' : '', text: 'چک', onclick: () => { cheque = true; draw(); } }));
+  };
+  draw();
+  modal(old ? 'ویرایش' : 'طلب، بدهی یا چک', [seg1, seg2, name, amount, date, note], () => {
+    const a = thousandsToToman(amount.value);
+    if (!name.value.trim() || a <= 0) { toast('طرف حساب و مبلغ را بنویس'); return false; }
+    let iso = '';
+    if (date.value.trim()) { iso = parseJalaliInput(date.value); if (!iso) { toast('تاریخ درست نیست'); return false; } }
+    const item = { id: old ? old.id : newId(), name: name.value.trim(), amount: a, owe, cheque, date: iso, note: note.value.trim(), done: false };
+    db.dues = db.dues.filter(x => x.id !== item.id).concat(item);
+  }, old ? () => { db.dues = db.dues.filter(x => x.id !== old.id); } : null);
+}
+function jalaliText2(iso) { const j = jalaliOf(iso); return `${j.y}/${pad(j.m)}/${pad(j.d)}`; }
+
+function settleForm(d) {
+  const amount = el('input', { placeholder: 'مبلغ تسویه (هزار تومان)', inputMode: 'decimal', value: faDigits(d.amount / 1000) });
+  const rec = el('input', { type: 'checkbox', checked: true, style: 'width:auto;margin:0 0 0 8px' });
+  const note = el('label', { class: 'mut', style: 'display:block;margin:8px 0' }, rec, d.owe ? 'پرداخت به خرج‌ها هم اضافه شود' : 'دریافتی به درآمدها هم اضافه شود');
+  modal(dueLabel(d), [el('div', { class: 'mut', text: `مانده: ${money(d.amount)} تومان` }), amount, note], () => {
+    let a = thousandsToToman(amount.value);
+    if (a <= 0) { toast('مبلغ را بنویس'); return false; }
+    a = Math.min(a, d.amount);
+    const parts = settleDue(d, a, newId());
+    db.dues = db.dues.filter(x => x.id !== d.id).concat(parts);
+    if (rec.checked) db.entries.push({ id: newId(), amount: a, title: dueLabel(d), cat: d.owe ? 'سایر' : 'طلب برگشتی', income: !d.owe, date: todayIso(), time: nowTime(), account: '' });
+    toast('تسویه شد');
+  });
 }
 
 function viewReport(main) {
