@@ -97,9 +97,40 @@ function showIntro() {
 }
 $('#fab').addEventListener('click', () => { tab = 'entry'; render(); scrollTo(0, 0); setTimeout(() => { const a = $('input.big'); a && a.focus(); }, 50); });
 
+// ---------- راهنمای نصب ----------
+const ua = navigator.userAgent || '';
+const isIos = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+const isStandalone = (matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const isIosSafari = isIos && /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS|Instagram|FBAN|FBAV/.test(ua);
+let deferredInstall = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; if (tab === 'entry' || tab === 'settings') render(); });
+const SHARE_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-4px"><path d="M12 16V3M7 8l5-5 5 5M5 12v8h14v-8"/></svg>';
+const html = (tag, h, props = {}) => { const n = el(tag, props); n.innerHTML = h; return n; };
+function installSteps() {
+  const steps = isIos && !isIosSafari
+    ? ['این لینک را در **Safari** باز کن (نه Chrome یا داخل برنامه‌ی دیگر). برای کپی لینک، منوی همین مرورگر را بزن.']
+    : isIos
+      ? [`پایین صفحه دکمه‌ی اشتراک‌گذاری ${SHARE_SVG} را بزن.`, 'کمی پایین بیا و **Add to Home Screen** (افزودن به صفحه‌ی اصلی) را انتخاب کن.', 'بالای صفحه **Add** را بزن. آیکن «دفتر خرج» روی صفحه‌ی اصلی می‌آید.', 'از این به بعد از همان آیکن باز کن، نه از Safari.']
+      : ['منوی سه‌نقطه‌ی بالای مرورگر را بزن.', '**Install app** یا **Add to Home screen** (نصب برنامه) را انتخاب کن.', 'آیکن «دفتر خرج» روی صفحه‌ی اصلی می‌آید.'];
+  const ol = el('div');
+  steps.forEach((t, i) => ol.append(html('div', `<b>${faDigits(i + 1)}.</b> ` + t.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>'), { style: 'margin:8px 0;line-height:1.9' })));
+  return ol;
+}
+function installCard() {
+  if (isStandalone) return null;
+  try { if (localStorage.getItem('hideInstall')) return null; } catch (e) {}
+  const c = el('div', { class: 'card', style: 'border:2px solid var(--pri)' },
+    el('div', { class: 'row' }, el('b', { text: '📲 نصب روی گوشی' }),
+      el('button', { class: 'ghost', text: 'بعداً', onclick: () => { try { localStorage.setItem('hideInstall', '1'); } catch (e) {} render(); } })));
+  if (deferredInstall) c.append(el('button', { style: 'width:100%;margin-top:10px', text: 'نصب اپ', onclick: async () => { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; render(); } }));
+  else c.append(el('div', { class: 'mut', style: 'margin-top:6px', text: 'برای باز شدن تمام‌صفحه و کار کردن بدون اینترنت، آن را نصب کن:' }), installSteps());
+  return c;
+}
+
 function viewEntry(main) {
   $('#title').textContent = 'دفتر خرج';
   main.append(heroCard(monthEntries(db.entries, monthKey(todayIso()))));
+  const ic = installCard(); if (ic) main.append(ic);
   const names = cats(form.income);
   if (!form.cat || !names.includes(form.cat)) form.cat = names[0];
   const amount = el('input', { class: 'big', placeholder: 'مبلغ (هزار تومان)', inputMode: 'decimal', autocomplete: 'off' });
@@ -509,6 +540,9 @@ function viewSettings(main) {
     value: db.budget ? faDigits(db.budget / 1000) : '' });
   main.append(el('div', { class: 'card' }, el('div', { class: 'b', text: 'بودجه ماهانه' }), budget,
     el('button', { text: 'ذخیره بودجه', onclick: () => { db.budget = thousandsToToman(budget.value); save(); toast('ذخیره شد'); } })));
+  main.append(el('div', { class: 'card' }, el('div', { class: 'b', text: 'راهنمای نصب' }),
+    el('div', { class: 'mut', style: 'margin-top:4px', text: isStandalone ? 'اپ همین‌جا نصب است ✓' : 'برای نصب روی صفحه‌ی اصلی:' }),
+    isStandalone ? null : (deferredInstall ? el('button', { style: 'margin-top:8px', text: 'نصب اپ', onclick: async () => { deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall = null; render(); } }) : installSteps())));
   const file = el('input', { type: 'file', accept: '.json,application/json,text/plain', hidden: true });
   file.addEventListener('change', async () => {
     try { const n = importBackup(db, await file.files[0].text()); save(); toast(`${faDigits(n)} ثبت جدید وارد شد`); render(); }
