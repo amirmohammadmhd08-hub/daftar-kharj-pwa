@@ -137,4 +137,10 @@ function parseJalaliInput(text) {
   return jalaliToIso(p[0] < 100 ? 1400 + p[0] : p[0], p[1], p[2]);
 }
 const addDaysIso = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); return isoOf(new Date(y, m - 1, d + n)); };
-if (typeof module !== 'undefined') module.exports = { paidThrough, settleDue, openDues, parseJalaliInput, addDaysIso, jalaliKey, thousandsToToman, toJalali, jalaliToIso, guessCategory, money, monthKey, shiftMonth, exportBackup, importBackup, jalaliText };
+// ---------- حساب‌ها ----------
+const netOf = (id, items) => items.filter(e => e.account === id).reduce((s, e) => s + (e.income ? e.amount : -e.amount), 0);
+const accountBalance = (a, items) => a.opening + netOf(a.id, items);
+const withBalance = (a, balance, items) => ({ ...a, opening: balance - netOf(a.id, items) });
+const transferMoney = (from, to, amount) => [{ ...from, opening: from.opening - amount }, { ...to, opening: to.opening + amount }];
+const signedMoney = v => v < 0 ? '\u200F−' + money(-v) : money(v);
+if (typeof module !== 'undefined') module.exports = { accountBalance, withBalance, transferMoney, paidThrough, settleDue, openDues, parseJalaliInput, addDaysIso, jalaliKey, thousandsToToman, toJalali, jalaliToIso, guessCategory, money, monthKey, shiftMonth, exportBackup, importBackup, jalaliText };

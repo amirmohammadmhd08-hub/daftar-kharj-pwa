@@ -9,8 +9,8 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 function load() {
-  try { return Object.assign({ entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [] }, JSON.parse(localStorage.getItem('daftar') || '{}')); }
-  catch (e) { return { entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [] }; }
+  try { return Object.assign({ entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [], accounts: [], defaultAccount: '' }, JSON.parse(localStorage.getItem('daftar') || '{}')); }
+  catch (e) { return { entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [], accounts: [], defaultAccount: '' }; }
 }
 let db = load();
 const save = () => { try { localStorage.setItem('daftar', JSON.stringify(db)); } catch (e) { toast('ذخیره نشد؛ حافظه‌ی مرورگر پر یا بسته است'); } };
@@ -20,13 +20,15 @@ const cats = income => {
   return [...base.filter(c => c !== 'سایر' && !hidden.includes(c)), ...custom.filter(c => !hidden.includes(c)), 'سایر'].filter((c, i, a) => a.indexOf(c) === i);
 };
 
+const defAcc = () => (db.accounts.find(a => a.id === db.defaultAccount) || db.accounts[0] || {}).id || '';
+const accName = id => (db.accounts.find(a => a.id === id) || {}).name || '';
 let catIncome = false;
 let tab = 'entry', month = monthKey(todayIso()), form = { income: false, cat: null, catTouched: false };
 
 function render() {
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === (tab === 'cats' ? 'settings' : tab)));
-  const main = $('#main'); main.replaceChildren(); if (tab !== 'cats') $('#back').hidden = true;
-  ({ entry: viewEntry, list: viewList, plans: viewPlans, cats: viewCats, report: viewReport, settings: viewSettings })[tab](main);
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ((tab === 'cats' || tab === 'accounts') ? 'settings' : tab)));
+  const main = $('#main'); main.replaceChildren(); if (tab !== 'cats' && tab !== 'accounts') $('#back').hidden = true;
+  ({ entry: viewEntry, list: viewList, plans: viewPlans, cats: viewCats, accounts: viewAccounts, report: viewReport, settings: viewSettings })[tab](main);
 }
 document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => { tab = b.dataset.tab; render(); scrollTo(0, 0); }));
 
@@ -64,6 +66,7 @@ function viewEntry(main) {
   const date = el('input', { value: faDigits(`${j.y}/${pad(j.m)}/${pad(j.d)}`), inputMode: 'numeric' });
   const dueAlert = soonCard(); if (dueAlert) main.append(dueAlert);
   const time = el('input', { type: 'time', value: nowTime() });
+  const acc = db.accounts.length ? el('select', {}, ...db.accounts.map(a => el('option', { value: a.id, text: 'از حساب: ' + a.name, selected: a.id === defAcc() }))) : null;
   const chips = el('div', { class: 'chips' });
   const drawChips = () => {
     chips.replaceChildren(...cats(form.income).map(c => el('button', { class: c === form.cat ? 'on' : '', text: c,
@@ -85,21 +88,21 @@ function viewEntry(main) {
     if (!iso) { toast('تاریخ درست نیست؛ مثل ۱۴۰۵/۰۹/۱۷'); return; }
     if (value >= 10000000 && !confirm(`${money(value)} تومان ثبت شود؟`)) return;
     db.entries.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), amount: value,
-      title: title.value.trim() || form.cat, cat: form.cat, income: form.income, date: iso, time: time.value || nowTime(), account: '' });
+      title: title.value.trim() || form.cat, cat: form.cat, income: form.income, date: iso, time: time.value || nowTime(), account: acc ? acc.value : '' });
     save(); form.catTouched = false; toast('ثبت شد'); render();
   };
   amount.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
   main.append(seg, el('div', { class: 'card' }, amount, title, chips,
     el('div', { class: 'row' }, el('div', { style: 'flex:1' }, el('div', { class: 'mut', text: 'تاریخ (شمسی)' }), date),
       el('div', { style: 'flex:1' }, el('div', { class: 'mut', text: 'ساعت' }), time)),
-    el('button', { style: 'width:100%;margin-top:8px', text: 'ثبت', onclick: add })));
+    acc, el('button', { style: 'width:100%;margin-top:8px', text: 'ثبت', onclick: add })));
   const recent = [...db.entries].sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time)).slice(0, 5);
   if (recent.length) main.append(el('div', { class: 'card' }, el('div', { class: 'mut', text: 'آخرین ثبت‌ها' }), ...recent.map(entryRow)));
 }
 
 function entryRow(e) {
   return el('div', { class: 'item' },
-    el('div', {}, el('div', { class: 'b', text: e.title }), el('div', { class: 'mut', text: `${e.cat} · ${faDigits(e.time)} · ${jalaliText(e.date)}` })),
+    el('div', {}, el('div', { class: 'b', text: e.title }), el('div', { class: 'mut', text: `${e.cat}${accName(e.account) ? ' · ' + accName(e.account) : ''} · ${faDigits(e.time)} · ${jalaliText(e.date)}` })),
     el('div', { class: (e.income ? 'inc' : 'out') + ' b', text: '\u200F' + (e.income ? '＋' : '−') + money(e.amount) }));
 }
 
@@ -217,7 +220,7 @@ function instForm(old) {
 
 function payInst(i) {
   const jt = jalaliOf(todayIso());
-  db.entries.push({ id: newId(), amount: i.amount, title: i.name, cat: i.cat, income: false, date: todayIso(), time: nowTime(), account: '' });
+  db.entries.push({ id: newId(), amount: i.amount, title: i.name, cat: i.cat, income: false, date: todayIso(), time: nowTime(), account: defAcc() });
   Object.assign(i, { paid: jalaliKey(jt), done: i.done + 1 });
   save(); toast('به خرج‌ها اضافه شد'); render();
 }
@@ -255,7 +258,7 @@ function settleForm(d) {
     a = Math.min(a, d.amount);
     const parts = settleDue(d, a, newId());
     db.dues = db.dues.filter(x => x.id !== d.id).concat(parts);
-    if (rec.checked) db.entries.push({ id: newId(), amount: a, title: dueLabel(d), cat: d.owe ? 'سایر' : 'طلب برگشتی', income: !d.owe, date: todayIso(), time: nowTime(), account: '' });
+    if (rec.checked) db.entries.push({ id: newId(), amount: a, title: dueLabel(d), cat: d.owe ? 'سایر' : 'طلب برگشتی', income: !d.owe, date: todayIso(), time: nowTime(), account: defAcc() });
     toast('تسویه شد');
   });
 }
@@ -295,6 +298,65 @@ function viewCats(main) {
   b.onclick = () => { b.hidden = true; tab = 'settings'; render(); };
 }
 
+function viewAccounts(main) {
+  $('#title').textContent = 'حساب‌ها';
+  const b = $('#back'); b.hidden = false; b.onclick = () => { b.hidden = true; tab = 'settings'; render(); };
+  const bal = a => accountBalance(a, db.entries);
+  const sum = db.accounts.reduce((s, a) => s + bal(a), 0);
+  const card = el('div', { class: 'card' }, el('div', { class: 'row' }, el('b', { text: 'حساب‌ها' }),
+    el('button', { class: 'ghost', text: '＋ حساب', onclick: () => accForm() })));
+  if (!db.accounts.length) card.append(el('div', { class: 'mut', style: 'margin-top:8px', text: 'هنوز حسابی نیست. مثلاً «نقد» و «کارت بانک» بساز تا موجودی هر کدام جدا حساب شود.' }));
+  else card.append(el('div', { class: 'mut', style: 'margin-top:6px', text: 'جمع موجودی: ' + signedMoney(sum) + ' تومان' }));
+  for (const a of db.accounts) card.append(el('div', { class: 'item', style: 'align-items:center' },
+    el('div', {}, el('div', { class: 'b', text: a.name + (a.id === defAcc() ? ' ★' : '') }),
+      el('div', { class: bal(a) < 0 ? 'out' : 'mut', text: signedMoney(bal(a)) + ' تومان' })),
+    el('button', { class: 'ghost', text: '✎', onclick: () => accForm(a) })));
+  main.append(card);
+  if (db.accounts.length > 1) main.append(el('button', { style: 'width:100%', text: '⇄ انتقال بین حساب‌ها', onclick: transferForm }));
+}
+
+function accForm(old) {
+  const name = el('input', { placeholder: 'نام حساب، مثلاً کارت ملی', value: old ? old.name : '' });
+  const cur = old ? accountBalance(old, db.entries) : 0;
+  const amount = el('input', { placeholder: old ? 'موجودی فعلی (هزار تومان)' : 'موجودی اول (هزار تومان)، می‌شود خالی ماند', inputMode: 'decimal',
+    value: old ? faDigits(cur / 1000) : '' });
+  let makeDefault = old ? old.id === defAcc() : !db.accounts.length;
+  const def = el('input', { type: 'checkbox', checked: makeDefault, style: 'width:auto;margin:0 0 0 8px' });
+  const lab = el('label', { class: 'mut', style: 'display:block;margin:8px 0' }, def, 'حساب پیش‌فرض ثبت‌ها');
+  modal(old ? 'ویرایش حساب' : 'حساب جدید', [name, amount, lab], () => {
+    const n = cleanCatName(name.value);
+    if (!n) { toast('نام حساب را بنویس'); return false; }
+    if (db.accounts.some(x => x.name === n && (!old || x.id !== old.id))) { toast('این نام هست'); return false; }
+    const raw = latinDigits(amount.value).trim();
+    const neg = /^[-−]/.test(raw), v = thousandsToToman(raw.replace(/^[-−]/, '')) * (neg ? -1 : 1);
+    let item = old ? { ...old, name: n } : { id: newId(), name: n, opening: v };
+    if (old && raw !== '') item = withBalance(item, v, db.entries);
+    db.accounts = db.accounts.filter(x => x.id !== item.id).concat(item);
+    db.accounts.sort((a, b) => 0); // ترتیب ساخت
+    if (def.checked) db.defaultAccount = item.id;
+  }, old ? () => {
+    db.accounts = db.accounts.filter(x => x.id !== old.id);
+    db.entries.forEach(e => { if (e.account === old.id) e.account = ''; });
+    if (db.defaultAccount === old.id) db.defaultAccount = '';
+  } : null);
+}
+
+function transferForm() {
+  const opt = sel => db.accounts.map((a, i) => el('option', { value: a.id, text: a.name, selected: i === sel }));
+  const from = el('select', {}, ...opt(0)), to = el('select', {}, ...opt(1));
+  const amount = el('input', { placeholder: 'مبلغ (هزار تومان)', inputMode: 'decimal' });
+  modal('انتقال پول', [el('div', { class: 'mut', text: 'از حساب' }), from, el('div', { class: 'mut', text: 'به حساب' }), to, amount,
+    el('div', { class: 'mut', text: 'انتقال خرج یا درآمد حساب نمی‌شود.' })], () => {
+    const v = thousandsToToman(amount.value);
+    if (v <= 0) { toast('مبلغ را بنویس'); return false; }
+    if (from.value === to.value) { toast('دو حساب باید فرق داشته باشند'); return false; }
+    const f = db.accounts.find(a => a.id === from.value), t = db.accounts.find(a => a.id === to.value);
+    const [nf, nt] = transferMoney(f, t, v);
+    db.accounts = db.accounts.map(a => a.id === nf.id ? nf : a.id === nt.id ? nt : a);
+    toast('انتقال ثبت شد');
+  });
+}
+
 function viewReport(main) {
   $('#title').textContent = 'گزارش';
   monthNav(main);
@@ -328,6 +390,9 @@ function viewSettings(main) {
     try { const n = importBackup(db, await file.files[0].text()); save(); toast(`${faDigits(n)} ثبت جدید وارد شد`); render(); }
     catch (e) { toast('فایل پشتیبان درست نیست'); }
   });
+  main.append(el('div', { class: 'card' }, el('div', { class: 'row' }, el('div', {}, el('div', { class: 'b', text: 'حساب‌ها' }),
+    el('div', { class: 'mut', text: 'نقد، کارت‌ها و انتقال پول بین آن‌ها' })),
+    el('button', { class: 'ghost', text: 'مدیریت', onclick: () => { tab = 'accounts'; render(); } }))));
   main.append(el('div', { class: 'card' }, el('div', { class: 'row' }, el('div', {}, el('div', { class: 'b', text: 'دسته‌ها' }),
     el('div', { class: 'mut', text: 'اضافه، حذف و بازگرداندن دسته‌های خرج و درآمد' })),
     el('button', { class: 'ghost', text: 'ویرایش', onclick: () => { tab = 'cats'; render(); } }))));
