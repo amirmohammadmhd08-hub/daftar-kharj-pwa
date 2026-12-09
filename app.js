@@ -20,12 +20,13 @@ const cats = income => {
   return [...base.filter(c => c !== 'سایر' && !hidden.includes(c)), ...custom.filter(c => !hidden.includes(c)), 'سایر'].filter((c, i, a) => a.indexOf(c) === i);
 };
 
+let catIncome = false;
 let tab = 'entry', month = monthKey(todayIso()), form = { income: false, cat: null, catTouched: false };
 
 function render() {
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  const main = $('#main'); main.replaceChildren();
-  ({ entry: viewEntry, list: viewList, plans: viewPlans, report: viewReport, settings: viewSettings })[tab](main);
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === (tab === 'cats' ? 'settings' : tab)));
+  const main = $('#main'); main.replaceChildren(); if (tab !== 'cats') $('#back').hidden = true;
+  ({ entry: viewEntry, list: viewList, plans: viewPlans, cats: viewCats, report: viewReport, settings: viewSettings })[tab](main);
 }
 document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => { tab = b.dataset.tab; render(); scrollTo(0, 0); }));
 
@@ -259,6 +260,41 @@ function settleForm(d) {
   });
 }
 
+function cleanCatName(t) { return t.replace(/\s+/g, ' ').trim().slice(0, 20); }
+
+function viewCats(main) {
+  $('#title').textContent = 'دسته‌ها';
+  const base = catIncome ? INCOME_CATS : EXPENSE_CATS;
+  const custom = catIncome ? 'catsIn' : 'catsOut', hide = catIncome ? 'hideIn' : 'hideOut';
+  main.append(el('div', { class: 'seg' },
+    el('button', { class: catIncome ? '' : 'on', text: 'خرج', onclick: () => { catIncome = false; render(); } }),
+    el('button', { class: catIncome ? 'on' : '', text: 'درآمد', onclick: () => { catIncome = true; render(); } })));
+  const name = el('input', { placeholder: 'نام دسته‌ی تازه', maxLength: 20 });
+  const add = () => {
+    const n = cleanCatName(name.value);
+    if (!n) { toast('نام دسته را بنویس'); return; }
+    if (db[hide].includes(n)) db[hide] = db[hide].filter(x => x !== n);
+    else if (cats(catIncome).includes(n)) { toast('این دسته هست'); return; }
+    else db[custom] = [...db[custom], n];
+    save(); toast('اضافه شد'); render();
+  };
+  name.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
+  main.append(el('div', { class: 'card' }, name, el('button', { style: 'width:100%', text: '＋ افزودن دسته', onclick: add })));
+  const card = el('div', { class: 'card' });
+  for (const c of cats(catIncome)) card.append(el('div', { class: 'item', style: 'align-items:center' }, el('span', { class: 'b', text: c }),
+    c === 'سایر' ? el('span', { class: 'mut', text: 'ثابت' }) : el('button', { class: 'ghost', text: 'حذف', onclick: () => {
+      if (!confirm(`دسته‌ی «${c}» حذف شود؟ ثبت‌های قبلی‌اش می‌مانند.`)) return;
+      if (db[custom].includes(c)) db[custom] = db[custom].filter(x => x !== c); else db[hide] = [...db[hide], c];
+      save(); render();
+    } })));
+  main.append(card);
+  const hidden = db[hide].filter(c => base.includes(c));
+  if (hidden.length) main.append(el('div', { class: 'card' }, el('div', { class: 'mut', text: 'دسته‌های حذف‌شده' }),
+    el('div', { class: 'chips' }, ...hidden.map(c => el('button', { text: '＋ ' + c, onclick: () => { db[hide] = db[hide].filter(x => x !== c); save(); render(); } })))));
+  const b = $('#back'); b.hidden = false;
+  b.onclick = () => { b.hidden = true; tab = 'settings'; render(); };
+}
+
 function viewReport(main) {
   $('#title').textContent = 'گزارش';
   monthNav(main);
@@ -292,6 +328,9 @@ function viewSettings(main) {
     try { const n = importBackup(db, await file.files[0].text()); save(); toast(`${faDigits(n)} ثبت جدید وارد شد`); render(); }
     catch (e) { toast('فایل پشتیبان درست نیست'); }
   });
+  main.append(el('div', { class: 'card' }, el('div', { class: 'row' }, el('div', {}, el('div', { class: 'b', text: 'دسته‌ها' }),
+    el('div', { class: 'mut', text: 'اضافه، حذف و بازگرداندن دسته‌های خرج و درآمد' })),
+    el('button', { class: 'ghost', text: 'ویرایش', onclick: () => { tab = 'cats'; render(); } }))));
   main.append(el('div', { class: 'card' }, el('div', { class: 'b', text: 'پشتیبان' }),
     el('div', { class: 'mut', style: 'margin:6px 0 10px', text: 'اطلاعات فقط داخل همین مرورگر ذخیره می‌شود. پاک کردن اطلاعات مرورگر آن را از بین می‌برد؛ پشتیبان بگیر. فایل با نسخه‌ی اندروید سازگار است.' }),
     el('div', { class: 'row' },
