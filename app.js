@@ -9,8 +9,8 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 function load() {
-  try { return Object.assign({ entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [], accounts: [], defaultAccount: '' }, JSON.parse(localStorage.getItem('daftar') || '{}')); }
-  catch (e) { return { entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [], accounts: [], defaultAccount: '' }; }
+  try { return Object.assign({ entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [], accounts: [], defaultAccount: '', catBudgets: {} }, JSON.parse(localStorage.getItem('daftar') || '{}')); }
+  catch (e) { return { entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [], accounts: [], defaultAccount: '', catBudgets: {} }; }
 }
 let db = load();
 const save = () => { try { localStorage.setItem('daftar', JSON.stringify(db)); } catch (e) { toast('ذخیره نشد؛ حافظه‌ی مرورگر پر یا بسته است'); } };
@@ -26,9 +26,9 @@ let catIncome = false;
 let tab = 'entry', month = monthKey(todayIso()), form = { income: false, cat: null, catTouched: false };
 
 function render() {
-  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ((tab === 'cats' || tab === 'accounts') ? 'settings' : tab)));
-  const main = $('#main'); main.replaceChildren(); if (tab !== 'cats' && tab !== 'accounts') $('#back').hidden = true;
-  ({ entry: viewEntry, list: viewList, plans: viewPlans, cats: viewCats, accounts: viewAccounts, report: viewReport, settings: viewSettings })[tab](main);
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === (['cats', 'accounts', 'limits'].includes(tab) ? 'settings' : tab)));
+  const main = $('#main'); main.replaceChildren(); if (!['cats', 'accounts', 'limits'].includes(tab)) $('#back').hidden = true;
+  ({ entry: viewEntry, list: viewList, plans: viewPlans, cats: viewCats, accounts: viewAccounts, limits: viewLimits, report: viewReport, settings: viewSettings })[tab](main);
 }
 document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => { tab = b.dataset.tab; render(); scrollTo(0, 0); }));
 
@@ -65,6 +65,7 @@ function viewEntry(main) {
   const j = jalaliOf(todayIso());
   const date = el('input', { value: faDigits(`${j.y}/${pad(j.m)}/${pad(j.d)}`), inputMode: 'numeric' });
   const dueAlert = soonCard(); if (dueAlert) main.append(dueAlert);
+  const lw = limitCard(); if (lw) main.append(lw);
   const time = el('input', { type: 'time', value: nowTime() });
   const acc = db.accounts.length ? el('select', {}, ...db.accounts.map(a => el('option', { value: a.id, text: 'از حساب: ' + a.name, selected: a.id === defAcc() }))) : null;
   const chips = el('div', { class: 'chips' });
@@ -89,7 +90,9 @@ function viewEntry(main) {
     if (value >= 10000000 && !confirm(`${money(value)} تومان ثبت شود؟`)) return;
     db.entries.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), amount: value,
       title: title.value.trim() || form.cat, cat: form.cat, income: form.income, date: iso, time: time.value || nowTime(), account: acc ? acc.value : '' });
-    save(); form.catTouched = false; toast('ثبت شد'); render();
+    const key = monthKey(iso), before = monthEntries(db.entries.slice(0, -1), key), after = monthEntries(db.entries, key);
+    const alerts = budgetAlerts(before, after, db.budget, db.catBudgets);
+    save(); form.catTouched = false; toast(alerts.length ? alerts.join(' ') : 'ثبت شد'); render();
   };
   amount.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
   main.append(seg, el('div', { class: 'card' }, amount, title, chips,
@@ -357,6 +360,36 @@ function transferForm() {
   });
 }
 
+function limitCard() {
+  const st = catBudgetStatus(monthEntries(db.entries, monthKey(todayIso())), db.catBudgets).filter(x => x.over || x.near);
+  if (!st.length) return null;
+  const c = el('div', { class: 'card' }, el('div', { class: 'b', text: 'سقف دسته‌ها' }));
+  for (const x of st) c.append(el('div', { style: 'margin-top:8px' },
+    el('div', { class: 'row' }, el('span', { text: x.cat }), el('span', { class: x.over ? 'out b' : 'warn b', text: x.over ? `${money(x.spent - x.budget)} بیشتر از سقف` : 'نزدیک سقف' })),
+    el('div', { class: 'bar ' + (x.over ? 'over' : 'near') }, el('div', { style: `width:${Math.min(100, Math.round(x.spent * 100 / x.budget))}%` })),
+    el('div', { class: 'mut', text: `${money(x.spent)} از ${money(x.budget)}` })));
+  return c;
+}
+
+function viewLimits(main) {
+  $('#title').textContent = 'سقف دسته‌ها';
+  const b = $('#back'); b.hidden = false; b.onclick = () => { b.hidden = true; tab = 'settings'; render(); };
+  main.append(el('div', { class: 'mut', style: 'margin:0 4px 10px', text: 'برای هر دسته‌ی خرج می‌توانی سقف ماهانه بگذاری (هزار تومان). خالی یعنی بدون سقف. با رسیدن به ۸۰٪ هشدار می‌گیری و با رد شدن، هنگام ثبت پیغام می‌آید.' }));
+  const inputs = {};
+  const card = el('div', { class: 'card' });
+  const used = Object.fromEntries(sumByCat(monthEntries(db.entries, monthKey(todayIso())).filter(e => !e.income)));
+  for (const c of cats(false)) {
+    inputs[c] = el('input', { inputMode: 'decimal', placeholder: 'بدون سقف', value: db.catBudgets[c] > 0 ? faDigits(db.catBudgets[c] / 1000) : '', style: 'width:130px;margin:0;text-align:center' });
+    card.append(el('div', { class: 'item', style: 'align-items:center' },
+      el('div', {}, el('div', { class: 'b', text: c }), el('div', { class: 'mut', text: 'این ماه: ' + money(used[c] || 0) })), inputs[c]));
+  }
+  main.append(card, el('button', { style: 'width:100%', text: 'ذخیره', onclick: () => {
+    const next = { ...db.catBudgets };
+    for (const [c, i] of Object.entries(inputs)) { const v = thousandsToToman(i.value); if (v > 0) next[c] = v; else delete next[c]; }
+    db.catBudgets = next; save(); toast('ذخیره شد'); render();
+  } }));
+}
+
 function viewReport(main) {
   $('#title').textContent = 'گزارش';
   monthNav(main);
@@ -365,9 +398,13 @@ function viewReport(main) {
   const rows = sumByCat(list.filter(e => !e.income)), sum = total(list, false);
   const card = el('div', { class: 'card' }, el('div', { class: 'b', text: 'خرج هر دسته' }));
   if (!rows.length) card.append(el('div', { class: 'mut', text: 'خرجی ثبت نشده' }));
-  for (const [c, v] of rows) card.append(el('div', { style: 'margin-top:10px' },
-    el('div', { class: 'row' }, el('span', { text: c }), el('span', { class: 'mut', text: `${money(v)} · ${faDigits(Math.round(v * 100 / sum))}٪` })),
-    el('div', { class: 'bar' }, el('div', { style: `width:${Math.round(v * 100 / sum)}%` }))));
+  for (const [c, v] of rows) {
+    const lim = db.catBudgets[c] > 0 ? db.catBudgets[c] : 0, cls = lim ? (v > lim ? ' over' : v * 100 >= lim * 80 ? ' near' : '') : '';
+    card.append(el('div', { style: 'margin-top:10px' },
+      el('div', { class: 'row' }, el('span', { text: c }), el('span', { class: 'mut', text: `${money(v)} · ${faDigits(Math.round(v * 100 / sum))}٪` })),
+      el('div', { class: 'bar' + cls }, el('div', { style: `width:${lim ? Math.min(100, Math.round(v * 100 / lim)) : Math.round(v * 100 / sum)}%` })),
+      lim ? el('div', { class: 'mut', text: `سقف: ${money(lim)}` + (v > lim ? ` · ${money(v - lim)} بیشتر` : '') }) : null));
+  }
   main.append(card);
   // روند ۶ ماه
   const t = el('div', { class: 'card' }, el('div', { class: 'b', text: 'خرج ۶ ماه اخیر' }));
@@ -423,6 +460,9 @@ function viewSettings(main) {
     try { const n = importBackup(db, await file.files[0].text()); save(); toast(`${faDigits(n)} ثبت جدید وارد شد`); render(); }
     catch (e) { toast('فایل پشتیبان درست نیست'); }
   });
+  main.append(el('div', { class: 'card' }, el('div', { class: 'row' }, el('div', {}, el('div', { class: 'b', text: 'سقف دسته‌ها' }),
+    el('div', { class: 'mut', text: 'سقف ماهانه برای هر دسته با هشدار نزدیک شدن' })),
+    el('button', { class: 'ghost', text: 'تنظیم', onclick: () => { tab = 'limits'; render(); } }))));
   main.append(el('div', { class: 'card' }, el('div', { class: 'row' }, el('div', {}, el('div', { class: 'b', text: 'حساب‌ها' }),
     el('div', { class: 'mut', text: 'نقد، کارت‌ها و انتقال پول بین آن‌ها' })),
     el('button', { class: 'ghost', text: 'مدیریت', onclick: () => { tab = 'accounts'; render(); } }))));

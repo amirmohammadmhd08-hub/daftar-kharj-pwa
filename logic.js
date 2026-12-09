@@ -143,4 +143,22 @@ const accountBalance = (a, items) => a.opening + netOf(a.id, items);
 const withBalance = (a, balance, items) => ({ ...a, opening: balance - netOf(a.id, items) });
 const transferMoney = (from, to, amount) => [{ ...from, opening: from.opening - amount }, { ...to, opening: to.opening + amount }];
 const signedMoney = v => v < 0 ? '\u200F−' + money(-v) : money(v);
-if (typeof module !== 'undefined') module.exports = { accountBalance, withBalance, transferMoney, paidThrough, settleDue, openDues, parseJalaliInput, addDaysIso, jalaliKey, thousandsToToman, toJalali, jalaliToIso, guessCategory, money, monthKey, shiftMonth, exportBackup, importBackup, jalaliText };
+// ---------- سقف دسته‌ها ----------
+function catBudgetStatus(monthList, budgets) {
+  const sums = Object.fromEntries(sumByCat(monthList.filter(e => !e.income)));
+  return Object.entries(budgets || {}).filter(([, v]) => v > 0).map(([cat, budget]) => {
+    const spent = sums[cat] || 0, over = spent > budget;
+    return { cat, spent, budget, over, near: !over && spent * 100 >= budget * 80 };
+  }).sort((a, b) => b.spent / b.budget - a.spent / a.budget);
+}
+function budgetAlerts(before, after, totalBudget, budgets) {
+  const crossed = (limit, cat) => {
+    const sum = l => l.filter(e => !e.income && (!cat || e.cat === cat)).reduce((s, e) => s + e.amount, 0);
+    return limit > 0 && sum(before) <= limit && sum(after) > limit;
+  };
+  const out = [];
+  if (crossed(totalBudget, null)) out.push('از بودجه این ماه رد شدی.');
+  for (const [cat, limit] of Object.entries(budgets || {})) if (crossed(limit, cat)) out.push(`از سقف «${cat}» رد شدی.`);
+  return out;
+}
+if (typeof module !== 'undefined') module.exports = { catBudgetStatus, budgetAlerts, accountBalance, withBalance, transferMoney, paidThrough, settleDue, openDues, parseJalaliInput, addDaysIso, jalaliKey, thousandsToToman, toJalali, jalaliToIso, guessCategory, money, monthKey, shiftMonth, exportBackup, importBackup, jalaliText };
