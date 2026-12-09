@@ -28,6 +28,8 @@ let tab = 'entry', month = monthKey(todayIso()), form = { income: false, cat: nu
 function render() {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === (['cats', 'accounts', 'limits'].includes(tab) ? 'settings' : tab)));
   const main = $('#main'); main.replaceChildren(); if (!['cats', 'accounts', 'limits'].includes(tab)) $('#back').hidden = true;
+  main.classList.remove('anim'); void main.offsetWidth; main.classList.add('anim');
+  $('#fab').hidden = tab === 'entry';
   ({ entry: viewEntry, list: viewList, plans: viewPlans, cats: viewCats, accounts: viewAccounts, limits: viewLimits, report: viewReport, settings: viewSettings })[tab](main);
 }
 document.querySelectorAll('#nav button').forEach(b => b.addEventListener('click', () => { tab = b.dataset.tab; render(); scrollTo(0, 0); }));
@@ -55,9 +57,49 @@ function summaryCard(list) {
   return card;
 }
 
+function heroCard(list) {
+  const out = total(list, false), inc = total(list, true);
+  const c = el('div', { class: 'hero' },
+    el('div', { class: 'mut', text: 'مانده‌ی ' + monthTitle(monthKey(todayIso())) }),
+    el('div', { class: 'big2', text: signedMoney(inc - out) + ' تومان' }),
+    el('div', { class: 'two' }, el('div', {}, el('div', { class: 'mut', text: 'خرج' }), el('b', { text: money(out) })),
+      el('div', {}, el('div', { class: 'mut', text: 'درآمد' }), el('b', { text: money(inc) }))));
+  if (db.budget > 0) {
+    const pct = Math.min(100, Math.round(out * 100 / db.budget)), left = db.budget - out;
+    c.append(el('div', { class: 'mut', style: 'margin-top:12px', text: `بودجه: ${money(out)} از ${money(db.budget)}` }),
+      el('div', { class: 'bar' }, el('div', { style: `width:${pct}%` })),
+      el('div', { class: 'b', text: left < 0 ? `${money(-left)} تومان بیشتر از بودجه` : `${money(left)} تومان مانده` }));
+  }
+  const days = [6, 5, 4, 3, 2, 1, 0].map(d => addDaysIso(todayIso(), -d));
+  const vals = days.map(d => db.entries.filter(e => !e.income && e.date === d).reduce((s, e) => s + e.amount, 0)), mx = Math.max(1, ...vals);
+  const sp = el('div', { class: 'spark', title: 'خرج ۷ روز اخیر' });
+  vals.forEach((v, i) => sp.append(el('i', { class: i === 6 ? 't' : '', style: `height:${Math.max(6, Math.round(v * 100 / mx))}%` })));
+  c.append(el('div', { class: 'mut', style: 'margin-top:12px', text: 'خرج ۷ روز اخیر' }), sp);
+  return c;
+}
+
+function showIntro() {
+  try { if (localStorage.getItem('intro')) return; } catch (e) { return; }
+  const pages = [['📒', 'دفتر خرج', 'خرج و درآمد روزانه‌ات را با تاریخ و ساعت شمسی ثبت کن؛ ساده و سریع.'],
+    ['📊', 'بودجه و گزارش', 'بودجه‌ی ماه و سقف هر دسته را بگذار و با نمودار ببین پولت کجا می‌رود.'],
+    ['🔒', 'خصوصی و آفلاین', 'همه‌چیز فقط روی گوشی خودت می‌ماند. بدون حساب کاربری، بدون اینترنت.']];
+  let i = 0;
+  const box = el('div', { id: 'intro' });
+  const draw = () => {
+    const [em, h, t] = pages[i];
+    box.replaceChildren(el('div', { class: 'em', text: em }), el('h2', { text: h }), el('p', { text: t }),
+      el('div', { class: 'dots' }, ...pages.map((_, k) => el('i', { class: k === i ? 'on' : '' }))),
+      el('button', { text: i === pages.length - 1 ? 'شروع' : 'بعدی', onclick: () => { if (i < pages.length - 1) { i++; draw(); } else end(); } }),
+      i < pages.length - 1 ? el('button', { class: 'skip', text: 'رد کردن', onclick: end }) : null);
+  };
+  const end = () => { try { localStorage.setItem('intro', '1'); } catch (e) {} box.remove(); };
+  draw(); document.body.append(box);
+}
+$('#fab').addEventListener('click', () => { tab = 'entry'; render(); scrollTo(0, 0); setTimeout(() => { const a = $('input.big'); a && a.focus(); }, 50); });
+
 function viewEntry(main) {
   $('#title').textContent = 'دفتر خرج';
-  main.append(summaryCard(monthEntries(db.entries, monthKey(todayIso()))));
+  main.append(heroCard(monthEntries(db.entries, monthKey(todayIso()))));
   const names = cats(form.income);
   if (!form.cat || !names.includes(form.cat)) form.cat = names[0];
   const amount = el('input', { class: 'big', placeholder: 'مبلغ (هزار تومان)', inputMode: 'decimal', autocomplete: 'off' });
@@ -70,7 +112,7 @@ function viewEntry(main) {
   const acc = db.accounts.length ? el('select', {}, ...db.accounts.map(a => el('option', { value: a.id, text: 'از حساب: ' + a.name, selected: a.id === defAcc() }))) : null;
   const chips = el('div', { class: 'chips' });
   const drawChips = () => {
-    chips.replaceChildren(...cats(form.income).map(c => el('button', { class: c === form.cat ? 'on' : '', text: c,
+    chips.replaceChildren(...cats(form.income).map(c => el('button', { class: c === form.cat ? 'on' : '', text: catIcon(c) + ' ' + c,
       onclick: () => { form.cat = c; form.catTouched = true; drawChips(); } })));
   };
   drawChips();
@@ -92,6 +134,7 @@ function viewEntry(main) {
       title: title.value.trim() || form.cat, cat: form.cat, income: form.income, date: iso, time: time.value || nowTime(), account: acc ? acc.value : '' });
     const key = monthKey(iso), before = monthEntries(db.entries.slice(0, -1), key), after = monthEntries(db.entries, key);
     const alerts = budgetAlerts(before, after, db.budget, db.catBudgets);
+    try { navigator.vibrate && navigator.vibrate(alerts.length ? [30, 40, 30] : 15); } catch (e) {}
     save(); form.catTouched = false; toast(alerts.length ? alerts.join(' ') : 'ثبت شد'); render();
   };
   amount.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
@@ -105,7 +148,7 @@ function viewEntry(main) {
 
 function entryRow(e) {
   return el('div', { class: 'item' },
-    el('div', {}, el('div', { class: 'b', text: e.title }), el('div', { class: 'mut', text: `${e.cat}${accName(e.account) ? ' · ' + accName(e.account) : ''} · ${faDigits(e.time)} · ${jalaliText(e.date)}` })),
+    el('div', { class: 'l' }, el('span', { class: 'ico', text: catIcon(e.cat) }), el('div', {}, el('div', { class: 'b', text: e.title }), el('div', { class: 'mut', text: `${e.cat}${accName(e.account) ? ' · ' + accName(e.account) : ''} · ${faDigits(e.time)} · ${jalaliText(e.date)}` }))),
     el('div', { class: (e.income ? 'inc' : 'out') + ' b', text: '\u200F' + (e.income ? '＋' : '−') + money(e.amount) }));
 }
 
@@ -287,7 +330,7 @@ function viewCats(main) {
   name.addEventListener('keydown', e => { if (e.key === 'Enter') add(); });
   main.append(el('div', { class: 'card' }, name, el('button', { style: 'width:100%', text: '＋ افزودن دسته', onclick: add })));
   const card = el('div', { class: 'card' });
-  for (const c of cats(catIncome)) card.append(el('div', { class: 'item', style: 'align-items:center' }, el('span', { class: 'b', text: c }),
+  for (const c of cats(catIncome)) card.append(el('div', { class: 'item', style: 'align-items:center' }, el('span', { class: 'b', text: catIcon(c) + ' ' + c }),
     c === 'سایر' ? el('span', { class: 'mut', text: 'ثابت' }) : el('button', { class: 'ghost', text: 'حذف', onclick: () => {
       if (!confirm(`دسته‌ی «${c}» حذف شود؟ ثبت‌های قبلی‌اش می‌مانند.`)) return;
       if (db[custom].includes(c)) db[custom] = db[custom].filter(x => x !== c); else db[hide] = [...db[hide], c];
@@ -381,7 +424,7 @@ function viewLimits(main) {
   for (const c of cats(false)) {
     inputs[c] = el('input', { inputMode: 'decimal', placeholder: 'بدون سقف', value: db.catBudgets[c] > 0 ? faDigits(db.catBudgets[c] / 1000) : '', style: 'width:130px;margin:0;text-align:center' });
     card.append(el('div', { class: 'item', style: 'align-items:center' },
-      el('div', {}, el('div', { class: 'b', text: c }), el('div', { class: 'mut', text: 'این ماه: ' + money(used[c] || 0) })), inputs[c]));
+      el('div', {}, el('div', { class: 'b', text: catIcon(c) + ' ' + c }), el('div', { class: 'mut', text: 'این ماه: ' + money(used[c] || 0) })), inputs[c]));
   }
   main.append(card, el('button', { style: 'width:100%', text: 'ذخیره', onclick: () => {
     const next = { ...db.catBudgets };
@@ -398,10 +441,17 @@ function viewReport(main) {
   const rows = sumByCat(list.filter(e => !e.income)), sum = total(list, false);
   const card = el('div', { class: 'card' }, el('div', { class: 'b', text: 'خرج هر دسته' }));
   if (!rows.length) card.append(el('div', { class: 'mut', text: 'خرجی ثبت نشده' }));
+  else {
+    let acc = 0; const stops = rows.map(([, v], i) => { const a = acc; acc += v * 100 / sum; return `${CHART_COLORS[i % 8]} ${a}% ${acc}%`; });
+    const dn = el('div', { class: 'donut', style: `background:conic-gradient(${stops.join(',')})` });
+    const lg = el('div', { style: 'flex:1;font-size:14px' }, ...rows.slice(0, 6).map(([c, v], i) => el('div', { style: 'margin:4px 0' },
+      el('span', { class: 'dot', style: `background:${CHART_COLORS[i % 8]}` }), catIcon(c) + ' ' + c + ' ' + faDigits(Math.round(v * 100 / sum)) + '٪')));
+    card.append(el('div', { class: 'donutbox' }, dn, lg));
+  }
   for (const [c, v] of rows) {
     const lim = db.catBudgets[c] > 0 ? db.catBudgets[c] : 0, cls = lim ? (v > lim ? ' over' : v * 100 >= lim * 80 ? ' near' : '') : '';
     card.append(el('div', { style: 'margin-top:10px' },
-      el('div', { class: 'row' }, el('span', { text: c }), el('span', { class: 'mut', text: `${money(v)} · ${faDigits(Math.round(v * 100 / sum))}٪` })),
+      el('div', { class: 'row' }, el('span', { text: catIcon(c) + ' ' + c }), el('span', { class: 'mut', text: `${money(v)} · ${faDigits(Math.round(v * 100 / sum))}٪` })),
       el('div', { class: 'bar' + cls }, el('div', { style: `width:${lim ? Math.min(100, Math.round(v * 100 / lim)) : Math.round(v * 100 / sum)}%` })),
       lim ? el('div', { class: 'mut', text: `سقف: ${money(lim)}` + (v > lim ? ` · ${money(v - lim)} بیشتر` : '') }) : null));
   }
@@ -410,9 +460,10 @@ function viewReport(main) {
   const t = el('div', { class: 'card' }, el('div', { class: 'b', text: 'خرج ۶ ماه اخیر' }));
   const keys = [5, 4, 3, 2, 1, 0].map(d => shiftMonth(month, -d));
   const vals = keys.map(k => total(monthEntries(db.entries, k), false)), max = Math.max(1, ...vals);
-  keys.forEach((k, i) => t.append(el('div', { style: 'margin-top:8px' },
-    el('div', { class: 'row' }, el('span', { class: 'mut', text: monthTitle(k) }), el('span', { text: money(vals[i]) })),
-    el('div', { class: 'bar' }, el('div', { style: `width:${Math.round(vals[i] * 100 / max)}%` })))));
+  const cols = el('div', { class: 'cols' });
+  keys.forEach((k, i) => cols.append(el('div', { class: i === 5 ? 'cur' : '' }, el('span', { text: faDigits(Math.round(vals[i] / 1000)) }),
+    el('b', { style: `height:${Math.max(2, Math.round(vals[i] * 100 / max * 0.95))}%` }), el('span', { text: MONTHS[(k % 100) - 1] }))));
+  t.append(cols, el('div', { class: 'mut', style: 'text-align:center;margin-top:6px', text: 'هزار تومان' }));
   main.append(t);
   main.append(el('button', { style: 'width:100%;margin-bottom:12px', text: '📄 گزارش PDF این ماه', onclick: () => printReport(month) }));
 }
@@ -484,3 +535,4 @@ function viewSettings(main) {
 
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 render();
+showIntro();
