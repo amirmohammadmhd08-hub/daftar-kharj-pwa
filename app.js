@@ -377,6 +377,39 @@ function viewReport(main) {
     el('div', { class: 'row' }, el('span', { class: 'mut', text: monthTitle(k) }), el('span', { text: money(vals[i]) })),
     el('div', { class: 'bar' }, el('div', { style: `width:${Math.round(vals[i] * 100 / max)}%` })))));
   main.append(t);
+  main.append(el('button', { style: 'width:100%;margin-bottom:12px', text: '📄 گزارش PDF این ماه', onclick: () => printReport(month) }));
+}
+
+function printReport(key) {
+  const list = monthEntries(db.entries, key).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  const out = total(list, false), inc = total(list, true);
+  const box = el('div', { id: 'print', dir: 'rtl' },
+    el('h2', { text: 'دفتر خرج — گزارش ' + monthTitle(key) }),
+    el('div', { text: `تاریخ تهیه: ${jalaliText(todayIso())}` }));
+  const sum = el('table', {});
+  for (const [k, v] of [['جمع خرج', money(out) + ' تومان'], ['جمع درآمد', money(inc) + ' تومان'], ['مانده', signedMoney(inc - out) + ' تومان']]
+    .concat(db.budget > 0 ? [['بودجه ماه', money(db.budget) + ' تومان'], ['باقی‌مانده بودجه', signedMoney(db.budget - out) + ' تومان']] : []))
+    sum.append(el('tr', {}, el('td', { text: k }), el('td', { class: 'l', text: v })));
+  box.append(el('h3', { text: 'خلاصه' }), sum);
+  const rows = sumByCat(list.filter(e => !e.income));
+  if (rows.length) {
+    const ct = el('table', {});
+    for (const [c, v] of rows) ct.append(el('tr', {}, el('td', { text: c }), el('td', { class: 'l', text: faDigits(Math.round(v * 100 / out)) + '٪' }), el('td', { class: 'l', text: money(v) })));
+    box.append(el('h3', { text: 'خرج هر دسته' }), ct);
+  }
+  if (db.accounts.length) {
+    const at = el('table', {});
+    for (const a of db.accounts) at.append(el('tr', {}, el('td', { text: a.name }), el('td', { class: 'l', text: signedMoney(accountBalance(a, db.entries)) + ' تومان' })));
+    box.append(el('h3', { text: 'موجودی حساب‌ها (امروز)' }), at);
+  }
+  const lt = el('table', {}, el('tr', {}, ...['تاریخ', 'عنوان', 'دسته', 'مبلغ'].map(h => el('th', { text: h }))));
+  for (const e of list) lt.append(el('tr', {}, el('td', { text: faDigits(jalaliText2(e.date)) }), el('td', { text: e.title }), el('td', { text: e.cat }),
+    el('td', { class: 'l', text: '\u200F' + (e.income ? '＋' : '−') + money(e.amount) })));
+  box.append(el('h3', { text: `همه‌ی ثبت‌ها (${faDigits(list.length)})` }), list.length ? lt : el('div', { text: 'ثبتی نیست' }));
+  document.body.append(box);
+  const done = () => { box.remove(); removeEventListener('afterprint', done); };
+  addEventListener('afterprint', done);
+  setTimeout(() => print(), 100);
 }
 
 function viewSettings(main) {
