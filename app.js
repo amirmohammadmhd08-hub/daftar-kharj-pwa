@@ -12,6 +12,23 @@ function load() {
   try { return Object.assign({ entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [], accounts: [], defaultAccount: '', catBudgets: {} }, JSON.parse(localStorage.getItem('daftar') || '{}')); }
   catch (e) { return { entries: [], budget: 0, catsOut: [], catsIn: [], hideOut: [], hideIn: [], installments: [], dues: [], accounts: [], defaultAccount: '', catBudgets: {} }; }
 }
+
+// ---------- انقضای نسخه‌ی آزمایشی ----------
+// برای تمدید یا برداشتن: مقدار را عوض کن (میلی‌ثانیه‌ی یونیکس) یا null بگذار.
+const EXPIRES_AT = 1796915861973;
+function expired() { return EXPIRES_AT && Date.now() > EXPIRES_AT; }
+function showExpired() {
+  document.body.replaceChildren(el('div', { id: 'intro' },
+    el('div', { class: 'em', text: '⏳' }), el('h2', { text: 'این نسخه‌ی آزمایشی منقضی شده' }),
+    el('p', { text: 'مهلت استفاده از این لینک تمام شد. اطلاعات ثبت‌شده‌ات روی همین گوشی مانده است؛ پیش از رفتن، از آن پشتیبان بگیر.' }),
+    el('div', { style: 'height:24px' }),
+    el('button', { text: 'گرفتن پشتیبان', onclick: () => {
+      const url = URL.createObjectURL(new Blob([exportBackup(load())], { type: 'application/json' }));
+      const a = el('a', { href: url, download: 'daftar-kharj-backup.json' }); document.body.append(a); a.click(); a.remove();
+    } })));
+}
+if (expired()) showExpired();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && expired()) showExpired(); });
 let db = load();
 const save = () => { try { localStorage.setItem('daftar', JSON.stringify(db)); } catch (e) { toast('ذخیره نشد؛ حافظه‌ی مرورگر پر یا بسته است'); } };
 function toast(t) { const n = $('#toast'); n.textContent = t; n.classList.add('show'); setTimeout(() => n.classList.remove('show'), 2200); }
@@ -95,7 +112,7 @@ function showIntro() {
   const end = () => { try { localStorage.setItem('intro', '1'); } catch (e) {} box.remove(); };
   draw(); document.body.append(box);
 }
-$('#fab').addEventListener('click', () => { tab = 'entry'; render(); scrollTo(0, 0); setTimeout(() => { const a = $('input.big'); a && a.focus(); }, 50); });
+$('#fab') && $('#fab').addEventListener('click', () => { tab = 'entry'; render(); scrollTo(0, 0); setTimeout(() => { const a = $('input.big'); a && a.focus(); }, 50); });
 
 // ---------- راهنمای نصب ----------
 const ua = navigator.userAgent || '';
@@ -571,5 +588,7 @@ function viewSettings(main) {
 }
 
 if ('serviceWorker' in navigator) addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
-render();
-showIntro();
+if (!expired()) {
+  render();
+  showIntro();
+}
